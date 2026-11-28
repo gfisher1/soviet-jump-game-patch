@@ -382,6 +382,10 @@ namespace SjgPatch
         private static bool _loggedHoldRound;
         private static float _firstConnectionAt = -1f;
         private static float _releaseGraceUntil = -1f;
+        // Latched true once the countdown has been released for the current lobby session. Cleared
+        // when the lobby empties out again. Prevents the hold from re-arming forever (which would
+        // stop the round from ever starting).
+        private static bool _released;
         private const float BotFillGraceSeconds = 8f;
 
         [HarmonyPrefix]
@@ -431,8 +435,10 @@ namespace SjgPatch
 
                 if (connections == 0)
                 {
+                    // Empty lobby: pin the countdown until somebody arrives.
                     _firstConnectionAt = -1f;
                     _releaseGraceUntil = -1f;
+                    _released = false;
                     st.PreRoundTimer = SyncTime.Time;
                     LobbyHoldActive = true;
 
@@ -445,13 +451,23 @@ namespace SjgPatch
                 }
 
                 // Somebody is in the lobby. Hold the full LobbyWaitSeconds from the first player so
-                // friends have time to join the same match. Bots stay at 0 during the wait so they
-                // don't fill the player slots; once the wait elapses we top the bots up while the
-                // countdown is still pinned, then let the round start.
+                // friends have time to join the same match, then let the round start. Bots fill the
+                // lobby the whole time (see GetTargetBotPlayerCount_Prefix), so it never looks empty.
+                // Once released we never hold again for this lobby session, so a lone player always
+                // gets into a match with bots instead of waiting around.
                 int wait = SjgPlugin.LobbyWaitSeconds == null ? 0 : SjgPlugin.LobbyWaitSeconds.Value;
                 if (wait <= 0)
                 {
                     _firstConnectionAt = -1f;
+                    _releaseGraceUntil = -1f;
+                    _released = true;
+                    LobbyHoldActive = false;
+                    return;
+                }
+
+                if (_released)
+                {
+                    // Countdown already released for this lobby; let the round run.
                     LobbyHoldActive = false;
                     return;
                 }
@@ -485,9 +501,8 @@ namespace SjgPatch
                     return;
                 }
 
-                _firstConnectionAt = -1f;
-                _releaseGraceUntil = -1f;
-                // let the countdown run
+                // Grace over: release the countdown permanently for this lobby session.
+                _released = true;
             }
             catch (Exception e)
             {
