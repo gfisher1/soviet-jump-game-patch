@@ -23,7 +23,7 @@ namespace SjgPatch
     {
         public const string Guid = "games.gfi.sjg.patch";
         public const string Name = "Soviet Jump Game Patch";
-        public const string Version = "1.3.0";
+        public const string Version = "1.3.1";
 
         /// <summary>Fallback backend used when Server.ApiBaseUrl is left empty.</summary>
         internal const string DefaultApiBase = "sjg.dnd.wtf";
@@ -50,6 +50,7 @@ namespace SjgPatch
         internal static ConfigEntry<bool> KeepAliveWhenEmpty;
         internal static ConfigEntry<bool> HoldRoundWithoutPlayers;
         internal static ConfigEntry<int> LobbyWaitSeconds;
+        internal static ConfigEntry<int> LobbyReservedSlots;
 
         /// <summary>
         /// The configured backend URL, normalised to something the game can use. A bare host
@@ -172,9 +173,13 @@ namespace SjgPatch
                 + "gets a fresh round from the start.");
 
             LobbyWaitSeconds = Config.Bind("Server", "LobbyWaitSeconds", 60,
-                "On a dedicated server, keep holding the pre-round countdown after the first player connects "
-                + "while fewer than 2 humans are in the lobby, up to this many seconds (0 = start as soon as "
-                + "the first player connects). Gives friends time to join the same match before it starts.");
+                "On a dedicated server, keep holding the pre-round countdown for this many seconds after the "
+                + "first player connects, so friends have time to join the same match. 0 = start the countdown "
+                + "as soon as the first player connects.");
+
+            LobbyReservedSlots = Config.Bind("Server", "LobbyReservedSlots", 5,
+                "Player slots kept free in the lobby for humans. Bots fill up to (MatchSize - "
+                + "LobbyReservedSlots), so the lobby always has bots but friends can still join.");
 
             var harmony = new Harmony(Guid);
             harmony.PatchAll(typeof(Patches));

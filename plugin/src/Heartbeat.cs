@@ -153,12 +153,8 @@ namespace SjgPatch
                     catch { }
                     names.Add(playerName);
                 }
-
-                int connections = 0;
-                foreach (BoltConnection c in BoltNetwork.Connections)
-                    connections++;
-                while (names.Count < connections)
-                    names.Add("Player " + (names.Count + 1));
+                // Note: deliberately NOT padded to the Bolt connection count - lingering
+                // half-open/zombie connections would inflate the reported player count.
             }
             catch { }
 
