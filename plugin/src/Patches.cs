@@ -369,12 +369,26 @@ namespace SjgPatch
             }
         }
 
-        // RoundManager's waiting area (the "gym") lasts InitialGymCountdown seconds. Only once it runs
+        // RoundManager's waiting area (the "gym") lasts InitialGymCountdown seconds; only once it runs
         // out does the spawn-selection ("hub") phase start, and PreRoundDuration after that the round
-        // begins. We stretch the waiting area to Server.LobbyWaitSeconds so friends have time to join
-        // the same match before it starts - the native spawn-selection/round timing is left untouched.
+        // begins.
+        //
+        // We use the gym for two things on a dedicated server:
+        //   * Park the server while nobody is connected, so it never plays a round with only bots and
+        //     is always advertised as joinable. The gym clock is
+        //     GymTimer = InitialGymCountdown - (SyncTime.Time - GymCountdownStartTime); pinning
+        //     GymCountdownStartTime to "now" every frame keeps that timer full, so the gym never ends.
+        //   * Once a human is present, give the waiting area a fixed length (Server.LobbyWaitSeconds)
+        //     so friends have time to join the same match: we stop pinning and the timer counts down.
+        //
+        // If the last human leaves while the match has already left the waiting area, the match is
+        // ended (map reload) so the server returns to its waiting area instead of finishing a round
+        // with bots only.
         private static float _loggedGymWait = -1f;
-        private static System.Reflection.FieldInfo _initialGymCountdownField;
+        private static FieldInfo _initialGymCountdownField;
+        private static FieldInfo _gymCountdownStartField;
+        private static FieldInfo _gymCountdownActiveField;
+        private static bool _endMatchPending;
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(RoundManager), "Update")]
@@ -400,18 +414,37 @@ namespace SjgPatch
                     return;
 
                 IRoundState st = rm.state;
-                // The waiting area only exists before the round proper: the spawn-selection ("hub")
-                // phase and the round itself keep the game's own native timing.
-                if (st == null || st.RoundInProgress || st.InHub)
+                if (st == null)
                     return;
 
-                if (_initialGymCountdownField == null)
-                    _initialGymCountdownField = typeof(RoundManager).GetField("InitialGymCountdown",
-                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
-                        | System.Reflection.BindingFlags.Public);
+                int humans = CountLobbyHumans();
 
-                if (_initialGymCountdownField != null)
-                    _initialGymCountdownField.SetValue(rm, (float)wait);
+                // Nobody is playing and the match has already left its waiting area: end it rather
+                // than let the bots play a round on their own.
+                if (humans == 0 && (st.InHub || st.RoundInProgress))
+                {
+                    if (!_endMatchPending)
+                    {
+                        _endMatchPending = true;
+                        SjgPlugin.Instance.StartCoroutine(EndEmptyMatchRoutine());
+                    }
+                    return;
+                }
+
+                // Only the waiting area is managed here; the spawn-selection ("hub") phase and the
+                // round itself keep the game's native timing.
+                if (st.RoundInProgress || st.InHub)
+                    return;
+
+                EnsureGymFields();
+                SetField(_initialGymCountdownField, rm, (float)wait);
+
+                if (humans == 0)
+                {
+                    // Keep the server parked in its waiting area until somebody joins.
+                    SetField(_gymCountdownActiveField, rm, true);
+                    SetField(_gymCountdownStartField, rm, SyncTime.Time);
+                }
 
                 if (_loggedGymWait != wait)
                 {
@@ -421,8 +454,53 @@ namespace SjgPatch
             }
             catch (Exception e)
             {
-                SjgPlugin.Log.LogWarning("Could not extend the waiting area: " + e.Message);
+                SjgPlugin.Log.LogWarning("Could not manage the waiting area: " + e.Message);
             }
+        }
+
+        private static void EnsureGymFields()
+        {
+            if (_initialGymCountdownField == null)
+                _initialGymCountdownField = typeof(RoundManager).GetField("InitialGymCountdown",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (_gymCountdownStartField == null)
+                _gymCountdownStartField = typeof(RoundManager).GetField("GymCountdownStartTime",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (_gymCountdownActiveField == null)
+                _gymCountdownActiveField = typeof(RoundManager).GetField("GymCountdownActive",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        }
+
+        private static void SetField(FieldInfo field, object target, object value)
+        {
+            if (field != null)
+                field.SetValue(target, value);
+        }
+
+        /// <summary>
+        /// A dedicated server must not run a round that only bots are playing. When the last human
+        /// leaves, tear the round down by reloading the map so the server returns to its waiting area
+        /// (where it is advertised as joinable again and waits for the next player).
+        /// </summary>
+        private static IEnumerator EndEmptyMatchRoutine()
+        {
+            yield return new WaitForSeconds(3f);
+            try
+            {
+                string map = SjgPlugin.MatchMap == null ? null : SjgPlugin.MatchMap.Value;
+                if (string.IsNullOrEmpty(map))
+                    map = LocalMatch.MapA;
+                SjgPlugin.Log.LogInfo("[server] no players left; ending the match and returning to the waiting area.");
+                BoltNetwork.LoadScene(map);
+            }
+            catch (Exception e)
+            {
+                SjgPlugin.Log.LogError("Could not end the empty match: " + e);
+            }
+
+            // Give the reload time to complete before allowing another end-match request.
+            yield return new WaitForSeconds(8f);
+            _endMatchPending = false;
         }
 
         // True only for the dedicated headless server. Uses the game's own Headless.IsHeadless()

@@ -21,6 +21,7 @@ namespace SjgPatch
         public string state;
         public bool @private;
         public bool password;
+        public bool @static;
     }
 
     /// <summary>
@@ -70,6 +71,11 @@ namespace SjgPatch
             foreach (ServerInfo s in _servers)
             {
                 if (s == null || string.IsNullOrEmpty(s.ip) || s.port <= 0)
+                    continue;
+
+                // Never join a statically-configured placeholder entry: it is always advertised as
+                // accepting even when the port is actually running a match.
+                if (s.@static)
                     continue;
 
                 // Only servers still in their waiting area ("gym") can be joined. A server past that
