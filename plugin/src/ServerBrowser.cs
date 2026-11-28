@@ -72,9 +72,11 @@ namespace SjgPatch
                 if (s == null || string.IsNullOrEmpty(s.ip) || s.port <= 0)
                     continue;
 
+                // Only servers still in their waiting area ("gym") can be joined. A server past that
+                // point is either selecting spawns or mid-round; a late joiner would spawn into a
+                // floor that is already closing, so keep looking for one that is genuinely accepting.
                 bool accepting = string.IsNullOrEmpty(s.state)
-                    || string.Equals(s.state, "AcceptingPlayers", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(s.state, "ConfiguringGame", StringComparison.OrdinalIgnoreCase);
+                    || string.Equals(s.state, "AcceptingPlayers", StringComparison.OrdinalIgnoreCase);
                 if (!accepting)
                     continue;
 

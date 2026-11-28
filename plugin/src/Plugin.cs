@@ -23,7 +23,7 @@ namespace SjgPatch
     {
         public const string Guid = "games.gfi.sjg.patch";
         public const string Name = "Soviet Jump Game Patch";
-        public const string Version = "1.3.2";
+        public const string Version = "1.4.0";
 
         /// <summary>Fallback backend used when Server.ApiBaseUrl is left empty.</summary>
         internal const string DefaultApiBase = "sjg.dnd.wtf";
@@ -167,15 +167,15 @@ namespace SjgPatch
                 + "can join at any time; a completed match still ends the server as usual.");
 
             HoldRoundWithoutPlayers = Config.Bind("Server", "HoldRoundWithoutPlayers", true,
-                "Hold the pre-round countdown while nobody is connected. Otherwise the server starts a round "
-                + "automatically a few seconds after the map loads and the bots play it out; a player who joins "
-                + "then spawns into the closing wall and loses instantly. With this on, the first player to connect "
-                + "gets a fresh round from the start.");
+                "Stretch the lobby's waiting area (the \"gym\") on a dedicated server so a match does not begin "
+                + "before players have had a chance to join. Without this the server starts a fresh match "
+                + "immediately and the bots play it out, so anyone who joins late spawns into the closing wall "
+                + "and loses instantly.");
 
             LobbyWaitSeconds = Config.Bind("Server", "LobbyWaitSeconds", 60,
-                "On a dedicated server, keep holding the pre-round countdown for this many seconds after the "
-                + "first player connects, so friends have time to join the same match. 0 = start the countdown "
-                + "as soon as the first player connects.");
+                "How long the lobby's waiting area lasts before the spawn-selection phase begins, so friends "
+                + "have time to join the same match. Set to 120 for a longer window; 0 leaves the game's "
+                + "native waiting area length.");
 
             LobbyReservedSlots = Config.Bind("Server", "LobbyReservedSlots", 5,
                 "Player slots kept free in the lobby for humans. Bots fill up to (MatchSize - "

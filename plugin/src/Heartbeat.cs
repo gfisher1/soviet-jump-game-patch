@@ -79,7 +79,7 @@ namespace SjgPatch
             // Report the real match state so matchmaking only routes players to servers they can
             // actually join: a running round means "find another server" (spawning into the closing
             // wall is how late joiners used to die instantly).
-            string state = RoundInProgress() ? "MatchRunning" : "AcceptingPlayers";
+            string state = MatchState();
             string body = "{\"SessionId\":\"" + sid + "\",\"Address\":\"" + Esc(SjgPlugin.AdvertiseAddress) + "\",\"Port\":" + _port +
                           ",\"Players\":" + PlayersJson() + ",\"Region\":\"USSR\",\"State\":\"" + state + "\",\"Private\":false" +
                           ",\"Metadata\":{\"Map\":\"" + Esc(_map) + "\",\"MaxPlayers\":20,\"Name\":\"" + Esc(name) + "\"}}";
@@ -118,15 +118,24 @@ namespace SjgPatch
             catch { return false; }
         }
 
-        private static bool RoundInProgress()
+        /// <summary>
+        /// The match phase, from the perspective of somebody deciding whether to join. Only the
+        /// waiting area ("gym") accepts new players; once spawn-selection ("hub") begins the match
+        /// is effectively under way, and a late joiner would spawn into a closing floor.
+        /// </summary>
+        private static string MatchState()
         {
             try
             {
                 RoundManager rm = RoundManager.CurrentRound;
                 IRoundState st = rm == null ? null : rm.state;
-                return st != null && st.RoundInProgress;
+                if (st == null || st.InGym)
+                    return "AcceptingPlayers";
+                if (st.RoundInProgress)
+                    return "MatchRunning";
+                return "ConfiguringGame";
             }
-            catch { return false; }
+            catch { return "AcceptingPlayers"; }
         }
 
         /// <summary>

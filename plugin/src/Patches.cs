@@ -369,144 +369,59 @@ namespace SjgPatch
             }
         }
 
-        // The retail server starts a round automatically PreRoundDuration seconds after the map loads
-        // (RoundManager.Update sets RoundInProgress once SyncTime.Time - state.PreRoundTimer >
-        // PreRoundDuration + 1). With only bots present the round plays itself out - the closing wall
-        // instakills anyone left - so a player who joins then spawns into the end of a round and loses
-        // instantly without playing. While no human is connected, keep pushing PreRoundTimer forward so
-        // the countdown never completes; the first player to connect then gets a full round from the start.
-        //
-        // Additionally, once the first player has connected, keep holding the countdown for the full
-        // Server.LobbyWaitSeconds so friends have time to join the same match before it starts. Bots
-        // fill the lobby the whole time (see GetTargetBotPlayerCount_Prefix), so it never looks empty.
-        private static bool _loggedHoldRound;
-        private static float _firstConnectionAt = -1f;
-        private static float _releaseGraceUntil = -1f;
-        // Latched true once the countdown has been released for the current lobby session. Cleared
-        // when the lobby empties out again. Prevents the hold from re-arming forever (which would
-        // stop the round from ever starting).
-        private static bool _released;
-        private const float BotFillGraceSeconds = 8f;
+        // RoundManager's waiting area (the "gym") lasts InitialGymCountdown seconds. Only once it runs
+        // out does the spawn-selection ("hub") phase start, and PreRoundDuration after that the round
+        // begins. We stretch the waiting area to Server.LobbyWaitSeconds so friends have time to join
+        // the same match before it starts - the native spawn-selection/round timing is left untouched.
+        private static float _loggedGymWait = -1f;
+        private static System.Reflection.FieldInfo _initialGymCountdownField;
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(RoundManager), "Update")]
-        private static void RoundManagerUpdate_HoldRoundWithoutPlayers()
+        private static void RoundManagerUpdate_ExtendWaitingArea()
         {
             if (SjgPlugin.HoldRoundWithoutPlayers == null || !SjgPlugin.HoldRoundWithoutPlayers.Value)
+                return;
+
+            if (SjgPlugin.LobbyWaitSeconds == null)
+                return;
+
+            int wait = SjgPlugin.LobbyWaitSeconds.Value;
+            if (wait <= 0)
                 return;
 
             try
             {
                 if (!BoltNetwork.IsServer)
-                {
-                    LobbyHoldActive = false;
                     return;
-                }
-
-                // Only the dedicated headless server waits for its first player. A local host
-                // (MATCHMAKING -> Host) runs inside a visible client, where the local player is a
-                // server-side player rather than a Bolt connection - holding the countdown there
-                // would freeze the match forever.
-                if (!IsHeadlessInstance())
-                {
-                    LobbyHoldActive = false;
-                    return;
-                }
 
                 RoundManager rm = RoundManager.CurrentRound;
                 if (rm == null)
-                {
-                    LobbyHoldActive = false;
                     return;
-                }
 
                 IRoundState st = rm.state;
-                if (st == null || st.RoundInProgress)
-                {
-                    _firstConnectionAt = -1f;
-                    _releaseGraceUntil = -1f;
-                    LobbyHoldActive = false;
+                // The waiting area only exists before the round proper: the spawn-selection ("hub")
+                // phase and the round itself keep the game's own native timing.
+                if (st == null || st.RoundInProgress || st.InHub)
                     return;
-                }
 
-                int connections = 0;
-                foreach (BoltConnection c in BoltNetwork.Connections)
-                    connections++;
+                if (_initialGymCountdownField == null)
+                    _initialGymCountdownField = typeof(RoundManager).GetField("InitialGymCountdown",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+                        | System.Reflection.BindingFlags.Public);
 
-                if (connections == 0)
+                if (_initialGymCountdownField != null)
+                    _initialGymCountdownField.SetValue(rm, (float)wait);
+
+                if (_loggedGymWait != wait)
                 {
-                    // Empty lobby: pin the countdown until somebody arrives.
-                    _firstConnectionAt = -1f;
-                    _releaseGraceUntil = -1f;
-                    _released = false;
-                    st.PreRoundTimer = SyncTime.Time;
-                    LobbyHoldActive = true;
-
-                    if (!_loggedHoldRound)
-                    {
-                        _loggedHoldRound = true;
-                        SjgPlugin.Log.LogInfo("[server] holding the pre-round countdown until a player connects.");
-                    }
-                    return;
+                    _loggedGymWait = wait;
+                    SjgPlugin.Log.LogInfo("[server] waiting area (gym) set to " + wait + "s.");
                 }
-
-                // Somebody is in the lobby. Hold the full LobbyWaitSeconds from the first player so
-                // friends have time to join the same match, then let the round start. Bots fill the
-                // lobby the whole time (see GetTargetBotPlayerCount_Prefix), so it never looks empty.
-                // Once released we never hold again for this lobby session, so a lone player always
-                // gets into a match with bots instead of waiting around.
-                int wait = SjgPlugin.LobbyWaitSeconds == null ? 0 : SjgPlugin.LobbyWaitSeconds.Value;
-                if (wait <= 0)
-                {
-                    _firstConnectionAt = -1f;
-                    _releaseGraceUntil = -1f;
-                    _released = true;
-                    LobbyHoldActive = false;
-                    return;
-                }
-
-                if (_released)
-                {
-                    // Countdown already released for this lobby; let the round run.
-                    LobbyHoldActive = false;
-                    return;
-                }
-
-                if (_firstConnectionAt < 0f)
-                {
-                    _firstConnectionAt = SyncTime.Time;
-                    SjgPlugin.Log.LogInfo("[server] first player in the lobby; holding the round for "
-                        + wait + "s so friends can join.");
-                }
-
-                if (SyncTime.Time - _firstConnectionAt < wait)
-                {
-                    st.PreRoundTimer = SyncTime.Time;
-                    LobbyHoldActive = true;
-                    return;
-                }
-
-                // Wait elapsed: fill the bots while still pinning the countdown, then release it.
-                if (_releaseGraceUntil < 0f)
-                {
-                    _releaseGraceUntil = SyncTime.Time + BotFillGraceSeconds;
-                    SjgPlugin.Log.LogInfo("[server] lobby wait (" + wait
-                        + "s) elapsed; filling bots before the round starts.");
-                }
-
-                LobbyHoldActive = false;
-                if (SyncTime.Time < _releaseGraceUntil)
-                {
-                    st.PreRoundTimer = SyncTime.Time;
-                    return;
-                }
-
-                // Grace over: release the countdown permanently for this lobby session.
-                _released = true;
             }
             catch (Exception e)
             {
-                SjgPlugin.Log.LogWarning("Could not hold the round: " + e.Message);
+                SjgPlugin.Log.LogWarning("Could not extend the waiting area: " + e.Message);
             }
         }
 
@@ -563,10 +478,6 @@ namespace SjgPatch
         // one or two humans), but it must leave room for friends to join, so bots fill up to
         // BotCount minus a reserved number of human slots - never filling the match completely.
         //
-        // LobbyHoldActive is still set by the countdown-hold patch; the bot count no longer depends
-        // on it (bots stay in the lobby the whole time).
-        internal static volatile bool LobbyHoldActive;
-
         private static int _lastBotTarget = -1;
         private const int MatchSize = 20;
 
