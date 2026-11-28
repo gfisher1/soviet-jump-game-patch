@@ -59,6 +59,24 @@ game_dir="$(find_game "${1:-}")" || {
 echo "==> Game dir: $game_dir"
 
 # ---------------------------------------------------------------------------
+# Remove any previous install first. Older versions changed behaviour a lot
+# (matchmaking, API redirect, ...), and a stale DLL or config installed over
+# the top is a common cause of "one client works, the other cannot join".
+# ---------------------------------------------------------------------------
+removed=0
+if [[ -f "$game_dir/BepInEx/plugins/SjgPatch.dll" ]]; then
+  rm -f "$game_dir/BepInEx/plugins/SjgPatch.dll"
+  removed=1
+fi
+if [[ -f "$game_dir/BepInEx/config/games.gfi.sjg.patch.cfg" ]]; then
+  rm -f "$game_dir/BepInEx/config/games.gfi.sjg.patch.cfg"
+  removed=1
+fi
+if [[ "$removed" == "1" ]]; then
+  echo "==> Removed a previous patch install (plugin + config) before installing."
+fi
+
+# ---------------------------------------------------------------------------
 # BepInEx
 # ---------------------------------------------------------------------------
 if [[ -f "$game_dir/BepInEx/core/BepInEx.dll" ]]; then

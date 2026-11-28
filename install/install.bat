@@ -37,6 +37,21 @@ echo.
 echo ==^> Game dir: %GAME%
 echo.
 
+rem ---- remove any previous install first --------------------------------
+rem  Older versions changed behaviour a lot (matchmaking, API redirect, ...),
+rem  and a stale DLL or config installed over the top is a common cause of
+rem  "one client works, the other cannot join".
+set "REMOVED="
+if exist "%GAME%\BepInEx\plugins\SjgPatch.dll" (
+  del /q "%GAME%\BepInEx\plugins\SjgPatch.dll"
+  set "REMOVED=1"
+)
+if exist "%GAME%\BepInEx\config\games.gfi.sjg.patch.cfg" (
+  del /q "%GAME%\BepInEx\config\games.gfi.sjg.patch.cfg"
+  set "REMOVED=1"
+)
+if defined REMOVED echo ==^> Removed a previous patch install (plugin + config) before installing.
+
 if not exist "%SRC%BepInEx\core\BepInEx.dll" (
   echo error: the bundled BepInEx folder was not found next to this script.
   echo.

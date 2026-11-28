@@ -53,7 +53,7 @@ namespace SjgPatch
         public static string Host()
         {
             LocalMatch.Host();
-            return "Hosting a local match on port " + SjgPlugin.HostPort.Value;
+            return "Hosting a local match on port " + SjgPlugin.EffectiveHostPort;
         }
     }
 }

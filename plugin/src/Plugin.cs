@@ -23,7 +23,7 @@ namespace SjgPatch
     {
         public const string Guid = "games.gfi.sjg.patch";
         public const string Name = "Soviet Jump Game Patch";
-        public const string Version = "1.2.9";
+        public const string Version = "1.3.0";
 
         /// <summary>Fallback backend used when Server.ApiBaseUrl is left empty.</summary>
         internal const string DefaultApiBase = "sjg.dnd.wtf";
@@ -49,6 +49,7 @@ namespace SjgPatch
         internal static ConfigEntry<bool> ForceServerPort;
         internal static ConfigEntry<bool> KeepAliveWhenEmpty;
         internal static ConfigEntry<bool> HoldRoundWithoutPlayers;
+        internal static ConfigEntry<int> LobbyWaitSeconds;
 
         /// <summary>
         /// The configured backend URL, normalised to something the game can use. A bare host
@@ -76,6 +77,46 @@ namespace SjgPatch
         internal static string ApiUrl(string path)
         {
             return ApiBase + "/" + path.TrimStart(new[] { '/' });
+        }
+
+        /// <summary>
+        /// The UDP port this instance's Bolt server binds/advertises. The SJG_HOST_PORT environment
+        /// variable wins over the config so a multi-instance launcher can give each game process its
+        /// own port without touching the shared BepInEx config.
+        /// </summary>
+        internal static ushort EffectiveHostPort
+        {
+            get
+            {
+                try
+                {
+                    string env = Environment.GetEnvironmentVariable("SJG_HOST_PORT");
+                    int port;
+                    if (!string.IsNullOrEmpty(env) && int.TryParse(env, out port) && port > 0 && port <= 65535)
+                        return (ushort)port;
+                }
+                catch { }
+                return (ushort)Mathf.Clamp(HostPort == null ? 42010 : HostPort.Value, 1, 65535);
+            }
+        }
+
+        /// <summary>
+        /// The address this instance advertises in its heartbeat. SJG_PUBLIC_HOST (set on the
+        /// deployed game servers) wins; empty means "the backend substitutes the request's source IP".
+        /// </summary>
+        internal static string AdvertiseAddress
+        {
+            get
+            {
+                try
+                {
+                    string env = Environment.GetEnvironmentVariable("SJG_PUBLIC_HOST");
+                    if (!string.IsNullOrEmpty(env))
+                        return env.Trim();
+                }
+                catch { }
+                return "";
+            }
         }
 
         private void Awake()
@@ -129,6 +170,11 @@ namespace SjgPatch
                 + "automatically a few seconds after the map loads and the bots play it out; a player who joins "
                 + "then spawns into the closing wall and loses instantly. With this on, the first player to connect "
                 + "gets a fresh round from the start.");
+
+            LobbyWaitSeconds = Config.Bind("Server", "LobbyWaitSeconds", 60,
+                "On a dedicated server, keep holding the pre-round countdown after the first player connects "
+                + "while fewer than 2 humans are in the lobby, up to this many seconds (0 = start as soon as "
+                + "the first player connects). Gives friends time to join the same match before it starts.");
 
             var harmony = new Harmony(Guid);
             harmony.PatchAll(typeof(Patches));
@@ -201,7 +247,7 @@ namespace SjgPatch
                     SeedServerBots();
 
                     if (HasApi && RegisterWithServer.Value)
-                        HeartbeatBehaviour.Start((ushort)Mathf.Clamp(HostPort.Value, 1, 65535), MatchMap.Value);
+                        HeartbeatBehaviour.Start(EffectiveHostPort, MatchMap.Value);
                 }
                 catch { }
             }

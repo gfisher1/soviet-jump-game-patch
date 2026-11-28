@@ -18,6 +18,7 @@ namespace SjgPatch
         public int maxPlayers;
         public string map;
         public string region;
+        public string state;
         public bool @private;
         public bool password;
     }
@@ -57,6 +58,35 @@ namespace SjgPatch
             return null;
         }
 
+        /// <summary>
+        /// The best server to join right now: one that is still accepting players and has a free
+        /// slot, preferring the fullest lobby so players land together. Servers whose state is
+        /// unknown (older backends) are treated as accepting. Returns null when every listed
+        /// server is already mid-match or full.
+        /// </summary>
+        internal static ServerInfo Best()
+        {
+            ServerInfo best = null;
+            foreach (ServerInfo s in _servers)
+            {
+                if (s == null || string.IsNullOrEmpty(s.ip) || s.port <= 0)
+                    continue;
+
+                bool accepting = string.IsNullOrEmpty(s.state)
+                    || string.Equals(s.state, "AcceptingPlayers", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(s.state, "ConfiguringGame", StringComparison.OrdinalIgnoreCase);
+                if (!accepting)
+                    continue;
+
+                if (s.maxPlayers > 0 && s.players >= s.maxPlayers)
+                    continue;
+
+                if (best == null || s.players > best.players)
+                    best = s;
+            }
+            return best;
+        }
+
         private static IEnumerator FetchRoutine()
         {
             _loading = true;
@@ -93,8 +123,9 @@ namespace SjgPatch
             for (int i = 0; i < _servers.Count; i++)
             {
                 ServerInfo s = _servers[i];
-                lines.Add(string.Format("[{0}] {1}  {2}:{3}  {4}/{5}{6}{7}", i, s.name, s.ip, s.port,
+                lines.Add(string.Format("[{0}] {1}  {2}:{3}  {4}/{5}{6}{7}{8}", i, s.name, s.ip, s.port,
                     s.players, s.maxPlayers,
+                    string.IsNullOrEmpty(s.state) ? "" : ("  " + s.state),
                     string.IsNullOrEmpty(s.map) ? "" : ("  " + s.map),
                     s.@private ? "  [private]" : ""));
             }

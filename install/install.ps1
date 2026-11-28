@@ -53,6 +53,16 @@ if ($Remove) {
     exit 0
 }
 
+# 0. Remove any previous install first. Older versions changed behaviour a lot
+# (matchmaking, API redirect, ...), and a stale DLL or config installed over
+# the top is a common cause of "one client works, the other cannot join".
+$oldDll = Join-Path $pluginDir "SjgPatch.dll"
+$oldCfg = Join-Path $GameDir "BepInEx\config\games.gfi.sjg.patch.cfg"
+$removed = $false
+if (Test-Path $oldDll) { Remove-Item $oldDll -Force; $removed = $true }
+if (Test-Path $oldCfg) { Remove-Item $oldCfg -Force; $removed = $true }
+if ($removed) { Write-Host "==> Removed a previous patch install (plugin + config) before installing." }
+
 # 1. BepInEx
 if (-not (Test-Path (Join-Path $GameDir "BepInEx\core\BepInEx.dll"))) {
     Write-Host "==> Installing BepInEx ..."

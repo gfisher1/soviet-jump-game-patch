@@ -40,7 +40,7 @@ namespace SjgPatch
                 nds.ServerBotSkinRandomization = false;
                 nds.ClientBotSkinRandomization = false;
 
-                ushort port = (ushort)Mathf.Clamp(SjgPlugin.HostPort.Value, 1, 65535);
+                ushort port = SjgPlugin.EffectiveHostPort;
                 SjgPlugin.Log.LogInfo("Hosting local match: map='" + map + "', bots=" + bots + ", port=" + port);
                 StartBoltServer(new UdpEndPoint(UdpIPv4Address.Any, port), map);
 
@@ -171,9 +171,14 @@ namespace SjgPatch
         }
 
         /// <summary>
-        /// The default MATCHMAKING action: join the public server if one is listed, otherwise host a
-        /// local bot match, so clicking MATCHMAKING always puts the player in a game.
+        /// The default MATCHMAKING action: join the best advertised server (one that is still
+        /// accepting players and has a free slot), retrying for a while when every match is already
+        /// running, and otherwise host a local bot match - so clicking MATCHMAKING always puts the
+        /// player in a game, but never drops them into a round that is already underway.
         /// </summary>
+        private const float MatchmakeTimeoutSeconds = 90f;
+        private const float MatchmakeRetrySeconds = 5f;
+
         internal static void Matchmake()
         {
             if (SjgPlugin.Instance == null || !SjgPlugin.HasApi)
@@ -187,37 +192,42 @@ namespace SjgPatch
 
         private static IEnumerator MatchmakeRoutine()
         {
-            ServerBrowser.Refresh();
+            float deadline = Time.realtimeSinceStartup + MatchmakeTimeoutSeconds;
+            int attempt = 0;
 
-            float waited = 0f;
-            while (ServerBrowser.Loading && waited < 8f)
+            while (true)
             {
-                waited += Time.unscaledDeltaTime;
-                yield return null;
+                attempt++;
+                ServerBrowser.Refresh();
+
+                float waited = 0f;
+                while (ServerBrowser.Loading && waited < 8f)
+                {
+                    waited += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+
+                ServerInfo pick = ServerBrowser.Best();
+                if (pick != null)
+                {
+                    SjgPlugin.Log.LogInfo("Matchmaking: joining '" + (pick.name ?? "") + "' at " + pick.ip + ":" + pick.port
+                        + " (state=" + (pick.state ?? "?") + ", players=" + pick.players + "/" + pick.maxPlayers + ").");
+                    JoinAddress(pick.ip, pick.port);
+                    yield break;
+                }
+
+                float remaining = deadline - Time.realtimeSinceStartup;
+                if (remaining <= 0f)
+                    break;
+
+                SjgPlugin.Log.LogInfo("Matchmaking: no open server right now (attempt " + attempt
+                    + "); retrying in " + MatchmakeRetrySeconds + "s (" + Mathf.CeilToInt(remaining) + "s left).");
+                yield return new WaitForSeconds(Mathf.Min(MatchmakeRetrySeconds, remaining));
             }
 
-            ServerInfo pick = ServerBrowser.First();
-
-            // Nothing advertised? Fall back to the configured default server address.
-            if (pick == null && !string.IsNullOrEmpty(SjgPlugin.DirectConnectAddress.Value))
-            {
-                string addr = SjgPlugin.DirectConnectAddress.Value;
-                int colon = addr.LastIndexOf(':');
-                int port;
-                if (colon > 0 && int.TryParse(addr.Substring(colon + 1), out port))
-                    pick = new ServerInfo { ip = addr.Substring(0, colon), port = port, name = "default" };
-            }
-
-            if (pick != null)
-            {
-                SjgPlugin.Log.LogInfo("Matchmaking: joining '" + (pick.name ?? "") + "' at " + pick.ip + ":" + pick.port);
-                JoinAddress(pick.ip, pick.port);
-            }
-            else
-            {
-                SjgPlugin.Log.LogInfo("Matchmaking: no server listed; hosting a local bot match.");
-                Host();
-            }
+            SjgPlugin.Log.LogInfo("Matchmaking: no open server after " + MatchmakeTimeoutSeconds
+                + "s; hosting a local bot match.");
+            Host();
         }
 
         private static MethodInfo _startServer;

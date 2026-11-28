@@ -375,7 +375,12 @@ namespace SjgPatch
         // instakills anyone left - so a player who joins then spawns into the end of a round and loses
         // instantly without playing. While no human is connected, keep pushing PreRoundTimer forward so
         // the countdown never completes; the first player to connect then gets a full round from the start.
+        //
+        // Additionally, once the first player has connected, keep holding the countdown for up to
+        // Server.LobbyWaitSeconds while fewer than 2 humans are in the lobby, so a friend has time
+        // to join the same match before it starts (bots only fill in once the round is running).
         private static bool _loggedHoldRound;
+        private static float _firstConnectionAt = -1f;
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(RoundManager), "Update")]
@@ -396,24 +401,51 @@ namespace SjgPatch
                 if (!IsHeadlessInstance())
                     return;
 
-                foreach (BoltConnection c in BoltNetwork.Connections)
-                    return; // somebody is connected - let the round run normally
-
                 RoundManager rm = RoundManager.CurrentRound;
                 if (rm == null)
                     return;
 
                 IRoundState st = rm.state;
                 if (st == null || st.RoundInProgress)
+                {
+                    _firstConnectionAt = -1f;
+                    return;
+                }
+
+                int connections = 0;
+                foreach (BoltConnection c in BoltNetwork.Connections)
+                    connections++;
+
+                if (connections == 0)
+                {
+                    _firstConnectionAt = -1f;
+                    st.PreRoundTimer = SyncTime.Time;
+
+                    if (!_loggedHoldRound)
+                    {
+                        _loggedHoldRound = true;
+                        SjgPlugin.Log.LogInfo("[server] holding the pre-round countdown until a player connects.");
+                    }
+                    return;
+                }
+
+                // Somebody is in the lobby. Hold a little longer for a second player, but never
+                // longer than LobbyWaitSeconds after the first player arrived (0 = no extra wait).
+                int wait = SjgPlugin.LobbyWaitSeconds == null ? 0 : SjgPlugin.LobbyWaitSeconds.Value;
+                if (wait <= 0 || connections >= 2)
                     return;
 
-                st.PreRoundTimer = SyncTime.Time;
-
-                if (!_loggedHoldRound)
+                if (_firstConnectionAt < 0f)
                 {
-                    _loggedHoldRound = true;
-                    SjgPlugin.Log.LogInfo("[server] holding the pre-round countdown until a player connects.");
+                    _firstConnectionAt = SyncTime.Time;
+                    SjgPlugin.Log.LogInfo("[server] first player in the lobby; holding the round up to "
+                        + wait + "s for more players.");
                 }
+
+                if (SyncTime.Time - _firstConnectionAt >= wait)
+                    return; // waited long enough - let the countdown run
+
+                st.PreRoundTimer = SyncTime.Time;
             }
             catch (Exception e)
             {
@@ -469,9 +501,12 @@ namespace SjgPatch
 
         private static FieldInfo _apiBaseField;
 
-        // RoundManager maintains bots via GetTargetBotPlayerCount(). Keep the lobby topped up: with
-        // fewer humans than BotCount, spawn the difference as bots so nobody waits for other
-        // players - and let the bots yield their slots as real players join.
+        // RoundManager maintains bots via GetTargetBotPlayerCount(). Bots must NOT occupy the
+        // pre-round lobby: a Map A match is capped at 20 players, so 20 pre-spawned bots leave no
+        // slot for a second human (and the round then starts around them). Keep the lobby bot-free
+        // while the round has not started - humans get the pre-game zone to themselves - and top
+        // the match up with bots only once the round is actually in progress, letting bots yield
+        // their slots as real players join.
         [HarmonyPrefix]
         [HarmonyPatch(typeof(RoundManager), "GetTargetBotPlayerCount")]
         private static bool GetTargetBotPlayerCount_Prefix(ref int __result)
@@ -479,9 +514,14 @@ namespace SjgPatch
             if (!SjgPlugin.HostLocalMatches.Value)
                 return true;
 
+            bool roundInProgress = false;
             int humans = 0;
             try
             {
+                RoundManager rm = RoundManager.CurrentRound;
+                IRoundState st = rm == null ? null : rm.state;
+                roundInProgress = st != null && st.RoundInProgress;
+
                 foreach (PlayerObject p in PlayerObjectRegistry.Players)
                 {
                     if (p != null && !p.IsBot)
@@ -490,10 +530,13 @@ namespace SjgPatch
             }
             catch { }
 
-            if (humans < 1)
-                humans = 1;
+            if (!roundInProgress)
+            {
+                __result = 0;
+                return false;
+            }
 
-            __result = Math.Max(0, SjgPlugin.BotCount.Value - (humans - 1));
+            __result = Math.Max(0, SjgPlugin.BotCount.Value - humans);
             return false;
         }
 
@@ -597,7 +640,7 @@ namespace SjgPatch
                 if (!SjgPlugin.ForceServerPort.Value)
                     return;
 
-                ushort port = (ushort)Mathf.Clamp(SjgPlugin.HostPort.Value, 1, 65535);
+                ushort port = SjgPlugin.EffectiveHostPort;
                 string before = endpoint == null ? "<null>" : endpoint.ToString();
 
                 // Only pin a real listen endpoint (wildcard address, port 0). Session/id

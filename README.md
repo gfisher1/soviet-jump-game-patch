@@ -29,13 +29,19 @@ download or install.
    Play online (public server) or offline (bots only)? [online/offline] [online]:
    ```
 
-   - **`online`** *(the default — just press **Enter**)* — **MATCHMAKING** joins the public
-     server at `sjg.dnd.wtf`. If it cannot be reached, you get a local bot match instead.
+   - **`online`** *(the default — just press **Enter**)* — **MATCHMAKING** joins a public
+     server whose match has not started yet (`sjg.dnd.wtf` by default). If none is reachable,
+     you get a local bot match instead.
    - **`offline`** *(type `offline`)* — **MATCHMAKING** hosts a match on your own PC with
      20 bots. No account, no server, no internet needed.
 
    In online mode it then asks for the **server address** — press **Enter** to keep the
    default, `sjg.dnd.wtf`, or type your own server.
+
+   The installer always **removes any previous version of the patch first**, so updating
+   over an old install is safe. (Installing over the top without removing the old version
+   used to leave mismatched files behind — if a friend cannot join, have them re-run the
+   latest installer.)
 4. **Linux / Steam Proton only:** set the game's Steam Launch Options to
    `WINEDLLOVERRIDES="winhttp=n,b" %command%`
    (Steam → right-click the game → **Properties** → **Launch Options**).
@@ -54,8 +60,13 @@ servers — it updates the config and keeps your other settings.
 | Input | Action |
 | --- | --- |
 | `PRACTICE` | Play the tutorial offline (always works) |
-| `MATCHMAKING` | **Just click it** — joins the default server, or hosts a local bot match if none is reachable |
+| `MATCHMAKING` | **Just click it** — joins the best open server (retrying while all matches are busy), or hosts a local bot match if none is reachable |
 | **F6** | Join the server set in `Server.DirectConnectAddress` |
+
+> **How public matches work now:** the pre-game lobby is for humans only — bots are
+> filled in when the round actually starts, so friends can always join the same lobby.
+> Once the first player is in, the lobby waits up to `Server.LobbyWaitSeconds`
+> (default 60s) for a second human before the round begins.
 
 > **Note:** the game's own **Rooms** (private match / room code) and **server/region
 > selection** menu entries do **not** work — they still call the shut-down live services.

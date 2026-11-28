@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -75,9 +76,13 @@ namespace SjgPatch
 
         private IEnumerator Send(string sid, string name)
         {
-            string body = "{\"SessionId\":\"" + sid + "\",\"Address\":\"\",\"Port\":" + _port +
-                          ",\"Players\":[],\"Region\":\"USSR\",\"State\":\"AcceptingPlayers\",\"Private\":false" +
-                          ",\"Metadata\":{\"Map\":\"" + Esc(_map) + "\",\"MaxPlayers\":48,\"Name\":\"" + Esc(name) + "\"}}";
+            // Report the real match state so matchmaking only routes players to servers they can
+            // actually join: a running round means "find another server" (spawning into the closing
+            // wall is how late joiners used to die instantly).
+            string state = RoundInProgress() ? "MatchRunning" : "AcceptingPlayers";
+            string body = "{\"SessionId\":\"" + sid + "\",\"Address\":\"" + Esc(SjgPlugin.AdvertiseAddress) + "\",\"Port\":" + _port +
+                          ",\"Players\":" + PlayersJson() + ",\"Region\":\"USSR\",\"State\":\"" + state + "\",\"Private\":false" +
+                          ",\"Metadata\":{\"Map\":\"" + Esc(_map) + "\",\"MaxPlayers\":20,\"Name\":\"" + Esc(name) + "\"}}";
 
             UnityWebRequest req = null;
             try
@@ -111,6 +116,60 @@ namespace SjgPatch
         {
             try { return BoltNetwork.IsServer; }
             catch { return false; }
+        }
+
+        private static bool RoundInProgress()
+        {
+            try
+            {
+                RoundManager rm = RoundManager.CurrentRound;
+                IRoundState st = rm == null ? null : rm.state;
+                return st != null && st.RoundInProgress;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Human players as a JSON string array. Bots are excluded. A Bolt connection whose
+        /// PlayerObject has not registered yet still occupies a match slot, so it is counted too
+        /// (as a generic name) - capacity is what matchmaking cares about.
+        /// </summary>
+        private static string PlayersJson()
+        {
+            var names = new List<string>();
+            try
+            {
+                foreach (PlayerObject p in PlayerObjectRegistry.Players)
+                {
+                    if (p == null || p.IsBot)
+                        continue;
+
+                    string playerName = "Player";
+                    try
+                    {
+                        if (p.Machine != null && !string.IsNullOrEmpty(p.Machine.Name))
+                            playerName = p.Machine.Name;
+                    }
+                    catch { }
+                    names.Add(playerName);
+                }
+
+                int connections = 0;
+                foreach (BoltConnection c in BoltNetwork.Connections)
+                    connections++;
+                while (names.Count < connections)
+                    names.Add("Player " + (names.Count + 1));
+            }
+            catch { }
+
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < names.Count; i++)
+            {
+                if (i > 0)
+                    sb.Append(',');
+                sb.Append('\"').Append(Esc(names[i])).Append('\"');
+            }
+            return sb.Append(']').ToString();
         }
     }
 }
