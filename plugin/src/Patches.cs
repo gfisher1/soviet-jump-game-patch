@@ -389,6 +389,7 @@ namespace SjgPatch
         private static FieldInfo _gymCountdownStartField;
         private static FieldInfo _gymCountdownActiveField;
         private static bool _endMatchPending;
+        private static float _firstSawRound = -1f;
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(RoundManager), "Update")]
@@ -419,9 +420,14 @@ namespace SjgPatch
 
                 int humans = CountLobbyHumans();
 
+                if (_firstSawRound < 0f)
+                    _firstSawRound = Time.realtimeSinceStartup;
+
                 // Nobody is playing and the match has already left its waiting area: end it rather
-                // than let the bots play a round on their own.
-                if (humans == 0 && (st.InHub || st.RoundInProgress))
+                // than let the bots play a round on their own. (A short startup grace avoids acting
+                // before the round state is meaningful.)
+                if (humans == 0 && (st.InHub || st.RoundInProgress)
+                    && Time.realtimeSinceStartup - _firstSawRound > 30f)
                 {
                     if (!_endMatchPending)
                     {
@@ -479,28 +485,29 @@ namespace SjgPatch
 
         /// <summary>
         /// A dedicated server must not run a round that only bots are playing. When the last human
-        /// leaves, tear the round down by reloading the map so the server returns to its waiting area
-        /// (where it is advertised as joinable again and waits for the next player).
+        /// leaves, exit the process so the container supervisor restarts this instance straight back
+        /// into a fresh, parked waiting area. (Reloading the scene is a no-op on a connectionless
+        /// headless server, so it cannot be used to tear a round down.)
         /// </summary>
         private static IEnumerator EndEmptyMatchRoutine()
         {
             yield return new WaitForSeconds(3f);
+            SjgPlugin.Log.LogInfo("[server] no players left; shutting the match down to return to a fresh waiting area.");
+
             try
             {
-                string map = SjgPlugin.MatchMap == null ? null : SjgPlugin.MatchMap.Value;
-                if (string.IsNullOrEmpty(map))
-                    map = LocalMatch.MapA;
-                SjgPlugin.Log.LogInfo("[server] no players left; ending the match and returning to the waiting area.");
-                BoltNetwork.LoadScene(map);
+                UnityEngine.Application.Quit();
             }
             catch (Exception e)
             {
-                SjgPlugin.Log.LogError("Could not end the empty match: " + e);
+                SjgPlugin.Log.LogWarning("Application.Quit failed: " + e.Message);
             }
 
-            // Give the reload time to complete before allowing another end-match request.
-            yield return new WaitForSeconds(8f);
+            // If Unity's quit did not take effect, force the process down so the supervisor restarts it.
+            yield return new WaitForSeconds(15f);
+            SjgPlugin.Log.LogWarning("[server] still running after quit; forcing exit.");
             _endMatchPending = false;
+            System.Environment.Exit(0);
         }
 
         // True only for the dedicated headless server. Uses the game's own Headless.IsHeadless()
